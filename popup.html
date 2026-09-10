@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Course Seat Notifier</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <h1>Course Seat Notifier</h1>
+
+  <label>
+    <input type="checkbox" id="enabled" />
+    Enabled
+  </label>
+
+  <label>
+    Course URL
+    <input type="text" id="courseUrl" placeholder="https://wd10.myworkday.com/ubc/..." />
+  </label>
+
+  <label>
+    Check every (minutes)
+    <input type="number" id="checkIntervalMinutes" min="1" value="10" />
+  </label>
+
+  <h2>Email (via EmailJS)</h2>
+
+  <label>
+    Notify email address
+    <input type="email" id="notifyEmail" placeholder="you@example.com" />
+  </label>
+
+  <label>
+    EmailJS Service ID
+    <input type="text" id="emailjsServiceId" />
+  </label>
+
+  <label>
+    EmailJS Template ID
+    <input type="text" id="emailjsTemplateId" />
+  </label>
+
+  <label>
+    EmailJS Public Key
+    <input type="text" id="emailjsPublicKey" />
+  </label>
+
+  <div class="button-row">
+    <button id="save">Save</button>
+    <button id="checkNow">Check now</button>
+  </div>
+
+  <div class="status-box">
+    <div><strong>Last checked:</strong> <span id="lastCheckedAt">never</span></div>
+    <div><strong>Last status:</strong> <span id="lastStatusText">-</span></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

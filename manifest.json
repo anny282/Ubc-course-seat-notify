@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "UBC Course Seat Notifier",
+  "version": "1.0.0",
+  "description": "Checks a UBC Workday course page on a schedule and emails you when a seat opens up.",
+  "permissions": ["alarms", "storage", "notifications", "tabs"],
+  "host_permissions": [
+    "https://wd10.myworkday.com/*",
+    "https://api.emailjs.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Course Seat Notifier",
+    "default_icon": "icon128.png"
+  },
+  "icons": {
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://wd10.myworkday.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
