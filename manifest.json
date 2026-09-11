@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "UBC Course Seat Notifier",
-  "version": "1.0.0",
-  "description": "Checks a UBC Workday course page on a schedule and emails you when a seat opens up.",
-  "permissions": ["alarms", "storage", "notifications", "tabs"],
+  "version": "3.0.0",
+  "description": "Follow UBC Workday course sections and get emailed when an unreserved seat opens up.",
+  "permissions": ["alarms", "storage", "notifications"],
   "host_permissions": [
     "https://wd10.myworkday.com/*",
     "https://api.emailjs.com/*"
@@ -20,6 +20,12 @@
     "128": "icon128.png"
   },
   "content_scripts": [
+    {
+      "matches": ["https://wd10.myworkday.com/*"],
+      "js": ["fetch-hook.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
     {
       "matches": ["https://wd10.myworkday.com/*"],
       "js": ["content.js"],
