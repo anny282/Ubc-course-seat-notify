@@ -63,7 +63,7 @@ opens up.
 1. Click the extension icon -> fill in your notify email + EmailJS
    Service ID, Template ID, Public Key -> set check interval -> check
    **Enabled** -> **Save**.
-2. Go follow some courses (see below).
+2. Go follow some courses (see below)
 
 ## 4. Follow a course section
 
