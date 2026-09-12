@@ -15,7 +15,7 @@ h2 {
   font-size: 12px;
   text-transform: uppercase;
   color: #666;
-  margin: 16px 0 6px;
+  margin: 0;
 }
 
 label {
@@ -41,10 +41,69 @@ input[type="checkbox"] {
   margin-right: 6px;
 }
 
+/* ── Top controls row ── */
+
+.top-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #f4f6fb;
+  border: 1px solid #e2e6f0;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  cursor: pointer;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+.toggle-text {
+  font-size: 12px;
+}
+
+.interval-control {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.interval-label {
+  font-size: 11px;
+  color: #666;
+  white-space: nowrap;
+}
+
+.interval-unit {
+  font-size: 11px;
+  color: #666;
+}
+
+.interval-control input[type="number"] {
+  width: 46px;
+  text-align: center;
+  padding: 4px 2px;
+  margin: 0;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+
+/* ── Button row ── */
+
 .button-row {
   display: flex;
   gap: 8px;
-  margin-top: 10px;
+  margin-bottom: 16px;
 }
 
 button {
@@ -58,19 +117,122 @@ button {
   cursor: pointer;
 }
 
-button#checkNow {
-  background: #444;
+.btn-secondary {
+  background: #f3f4f6;
+  color: #333;
+  border: 1px solid #d1d5db;
 }
 
-.status-box {
-  margin-top: 14px;
-  padding: 8px;
-  background: #f5f5f5;
-  border-radius: 4px;
-  font-size: 11px;
-  line-height: 1.5;
-  word-break: break-word;
+/* ── Email section ── */
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  margin-bottom: 6px;
 }
+
+.add-btn {
+  flex: none;
+  padding: 3px 9px;
+  font-size: 11px;
+  background: #2563eb;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.email-form {
+  background: #f8f9fb;
+  border: 1px solid #dde1e9;
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.email-form.hidden {
+  display: none;
+}
+
+.form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.form-actions button {
+  padding: 6px 0;
+}
+
+.btn-secondary {
+  background: #e5e7eb;
+  color: #333;
+}
+
+.email-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.email-card {
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  padding: 8px 10px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.email-card-address {
+  font-weight: 600;
+  font-size: 12px;
+  padding-right: 90px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.email-card-meta {
+  font-size: 10px;
+  color: #888;
+}
+
+.email-card-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+}
+
+.email-card-actions button {
+  flex: none;
+  font-size: 10px;
+  padding: 3px 7px;
+  border: none;
+  border-radius: 4px;
+  background: #f3f3f3;
+  color: #555;
+  cursor: pointer;
+}
+
+.email-card-actions .edit-email-btn {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.email-empty {
+  font-size: 12px;
+  color: #777;
+  padding: 6px 0;
+  line-height: 1.5;
+}
+
+/* ── Sections ── */
 
 .sections-list {
   margin-top: 6px;

@@ -8,44 +8,56 @@
 <body>
   <h1>Course Seat Notifier</h1>
 
-  <label>
-    <input type="checkbox" id="enabled" />
-    Enabled
-  </label>
+  <div class="top-controls">
+    <label class="toggle-label">
+      <input type="checkbox" id="enabled" />
+      <span class="toggle-text">Active</span>
+    </label>
 
-  <label>
-    Check every (minutes)
-    <input type="number" id="checkIntervalMinutes" min="1" value="10" />
-  </label>
-
-  <h2>Email (via EmailJS)</h2>
-
-  <label>
-    Notify email address
-    <input type="email" id="notifyEmail" placeholder="you@example.com" />
-  </label>
-
-  <label>
-    EmailJS Service ID
-    <input type="text" id="emailjsServiceId" />
-  </label>
-
-  <label>
-    EmailJS Template ID
-    <input type="text" id="emailjsTemplateId" />
-  </label>
-
-  <label>
-    EmailJS Public Key
-    <input type="text" id="emailjsPublicKey" />
-  </label>
-
-  <div class="button-row">
-    <button id="save">Save</button>
-    <button id="checkNow">Check now</button>
+    <div class="interval-control">
+      <span class="interval-label">Check every</span>
+      <input type="number" id="checkIntervalMinutes" min="1" value="10" />
+      <span class="interval-unit">min</span>
+    </div>
   </div>
 
-  <h2>Followed sections</h2>
+  <div class="button-row">
+    <button id="checkNow">Check now</button>
+    <button id="openWorkday" class="btn-secondary">Open Workday</button>
+  </div>
+
+  <div class="section-header">
+    <h2>Email notifications</h2>
+    <button id="addEmailBtn" class="add-btn">+ Add email</button>
+  </div>
+
+  <!-- Add / Edit form (hidden by default) -->
+  <div id="emailForm" class="email-form hidden">
+    <label>
+      Notify email address
+      <input type="email" id="notifyEmail" placeholder="you@example.com" />
+    </label>
+    <label>
+      EmailJS Service ID
+      <input type="text" id="emailjsServiceId" />
+    </label>
+    <label>
+      EmailJS Template ID
+      <input type="text" id="emailjsTemplateId" />
+    </label>
+    <label>
+      EmailJS Public Key
+      <input type="text" id="emailjsPublicKey" />
+    </label>
+    <div class="form-actions">
+      <button id="saveEmailBtn">Save email</button>
+      <button id="cancelEmailBtn" class="btn-secondary">Cancel</button>
+    </div>
+  </div>
+
+  <div id="emailList" class="email-list"></div>
+
+  <h2 style="margin-top:16px;">Followed sections</h2>
   <div id="sectionsList" class="sections-list">
     <div class="empty-state">
       Nothing followed yet. Click into a course's detail page in Workday and

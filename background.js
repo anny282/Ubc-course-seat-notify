@@ -8,16 +8,12 @@ const ALARM_NAME = "seatCheck";
 const SETTINGS_DEFAULTS = {
   enabled: false,
   checkIntervalMinutes: 10,
-  emailjsServiceId: "",
-  emailjsTemplateId: "",
-  emailjsPublicKey: "",
-  notifyEmail: "",
   lastLoginReminderAt: null
 };
 
 async function getGlobalSettings() {
-  const stored = await chrome.storage.local.get(Object.keys(SETTINGS_DEFAULTS));
-  return { ...SETTINGS_DEFAULTS, ...stored };
+  const stored = await chrome.storage.local.get([...Object.keys(SETTINGS_DEFAULTS), "emailConfigs"]);
+  return { ...SETTINGS_DEFAULTS, ...stored, emailConfigs: stored.emailConfigs || [] };
 }
 
 async function saveGlobalSettings(partial) {
@@ -245,6 +241,25 @@ async function checkOneSection(section, settings) {
   };
 }
 
+async function sendEmailViaConfig(config, templateParams) {
+  if (!config.emailjsServiceId || !config.emailjsTemplateId || !config.emailjsPublicKey || !config.notifyEmail) return;
+  try {
+    const resp = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        service_id: config.emailjsServiceId,
+        template_id: config.emailjsTemplateId,
+        user_id: config.emailjsPublicKey,
+        template_params: { ...templateParams, to_email: config.notifyEmail }
+      })
+    });
+    if (!resp.ok) console.error("EmailJS send failed:", config.notifyEmail, resp.status, await resp.text());
+  } catch (e) {
+    console.error("EmailJS request error:", config.notifyEmail, e);
+  }
+}
+
 async function maybeSendLoginReminder(settings) {
   if (!settings.enabled) return;
 
@@ -256,27 +271,13 @@ async function maybeSendLoginReminder(settings) {
     priority: 1
   });
 
-  if (settings.emailjsServiceId && settings.emailjsTemplateId && settings.emailjsPublicKey && settings.notifyEmail) {
-    try {
-      const resp = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          service_id: settings.emailjsServiceId,
-          template_id: settings.emailjsTemplateId,
-          user_id: settings.emailjsPublicKey,
-          template_params: {
-            to_email: settings.notifyEmail,
-            status_text: "Workday session expired - checks have been PAUSED. Log back in and re-enable the extension in the popup to resume.",
-            course_url: "",
-            checked_at: new Date().toLocaleString()
-          }
-        })
-      });
-      if (!resp.ok) console.error("EmailJS reminder send failed:", resp.status, await resp.text());
-    } catch (e) {
-      console.error("EmailJS reminder request error:", e);
-    }
+  const templateParams = {
+    status_text: "Workday session expired - checks have been PAUSED. Log back in and re-enable the extension in the popup to resume.",
+    course_url: "",
+    checked_at: new Date().toLocaleString()
+  };
+  for (const config of settings.emailConfigs) {
+    await sendEmailViaConfig(config, templateParams);
   }
 
   await saveGlobalSettings({ enabled: false, lastLoginReminderAt: new Date().toISOString() });
@@ -292,26 +293,12 @@ async function notifyUser(label, statusText, settings) {
     priority: 2
   });
 
-  if (settings.emailjsServiceId && settings.emailjsTemplateId && settings.emailjsPublicKey && settings.notifyEmail) {
-    try {
-      const resp = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          service_id: settings.emailjsServiceId,
-          template_id: settings.emailjsTemplateId,
-          user_id: settings.emailjsPublicKey,
-          template_params: {
-            to_email: settings.notifyEmail,
-            status_text: `${label}: ${statusText}`,
-            course_url: "",
-            checked_at: new Date().toLocaleString()
-          }
-        })
-      });
-      if (!resp.ok) console.error("EmailJS send failed:", resp.status, await resp.text());
-    } catch (e) {
-      console.error("EmailJS request error:", e);
-    }
+  const templateParams = {
+    status_text: `${label}: ${statusText}`,
+    course_url: "",
+    checked_at: new Date().toLocaleString()
+  };
+  for (const config of settings.emailConfigs) {
+    await sendEmailViaConfig(config, templateParams);
   }
 }
