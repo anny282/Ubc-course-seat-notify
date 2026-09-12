@@ -14,11 +14,6 @@
   </label>
 
   <label>
-    Course URL
-    <input type="text" id="courseUrl" placeholder="https://wd10.myworkday.com/ubc/..." />
-  </label>
-
-  <label>
     Check every (minutes)
     <input type="number" id="checkIntervalMinutes" min="1" value="10" />
   </label>
@@ -50,9 +45,12 @@
     <button id="checkNow">Check now</button>
   </div>
 
-  <div class="status-box">
-    <div><strong>Last checked:</strong> <span id="lastCheckedAt">never</span></div>
-    <div><strong>Last status:</strong> <span id="lastStatusText">-</span></div>
+  <h2>Followed sections</h2>
+  <div id="sectionsList" class="sections-list">
+    <div class="empty-state">
+      Nothing followed yet. Click into a course's detail page in Workday and
+      use the "Follow" prompt that appears.
+    </div>
   </div>
 
   <script src="popup.js"></script>
