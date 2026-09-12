@@ -1,53 +1,120 @@
 // content.js
-// Runs on the Workday course page. Waits for the status element to appear
-// (Workday is a slow-loading SPA), then reports its text back to the
-// background service worker.
+// Listens for section-detail captures from fetch-hook.js and shows a small
+// floating "Follow this section?" prompt. Confirming saves it to the
+// persistent followed-sections list via the background script.
 
-const SELECTOR = '[data-automation-id="compositeSubHeaderOne"]';
-const MAX_WAIT_MS = 15000;
-const POLL_INTERVAL_MS = 500;
+const PROMPT_ID = "course-notifier-follow-prompt";
+let lastShownUrl = null;
+let lastShownAt = 0;
 
-function looksLoggedOut() {
-  // Heuristics: a password field on the page, or common sign-in wording,
-  // usually means we landed on a login/SSO page instead of the course page.
-  if (document.querySelector('input[type="password"]')) return true;
-
-  const bodyText = (document.body && document.body.innerText || "").slice(0, 3000).toLowerCase();
-  const signInHints = ["sign in", "log in", "campus wide login", "cwl", "duo mobile", "two-factor"];
-  return signInHints.some((hint) => bodyText.includes(hint));
+function cleanUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl, window.location.href);
+    return u.origin + u.pathname;
+  } catch (e) {
+    return rawUrl;
+  }
 }
 
-function findAndReport() {
-  const start = Date.now();
-
-  const tryFind = () => {
-    const el = document.querySelector(SELECTOR);
-    if (el && el.textContent && el.textContent.trim().length > 0) {
-      chrome.runtime.sendMessage({
-        type: "SEAT_STATUS_RESULT",
-        text: el.textContent.trim(),
-        loggedOut: false,
-        url: window.location.href
-      });
-      return;
-    }
-
-    if (Date.now() - start > MAX_WAIT_MS) {
-      // Element never showed up - probably not logged in, or the page
-      // structure changed, or it landed on a login/redirect page.
-      chrome.runtime.sendMessage({
-        type: "SEAT_STATUS_RESULT",
-        text: null,
-        loggedOut: looksLoggedOut(),
-        url: window.location.href
-      });
-      return;
-    }
-
-    setTimeout(tryFind, POLL_INTERVAL_MS);
-  };
-
-  tryFind();
+function guessLabel() {
+  const candidates = Array.from(
+    document.querySelectorAll('[data-automation-id="compositeSubHeaderOne"], h1, h2, [role="heading"]')
+  );
+  const coursePattern = /[A-Z]{2,10}_?[A-Z]?\s*\d{3}[\s-][\w-]+/;
+  for (const el of candidates) {
+    const text = (el.textContent || "").trim();
+    const match = text.match(coursePattern);
+    if (match) return match[0];
+  }
+  return document.title || "Unnamed section";
 }
 
-findAndReport();
+function removePrompt() {
+  const existing = document.getElementById(PROMPT_ID);
+  if (existing) existing.remove();
+}
+
+async function showFollowPrompt(capture) {
+  const url = cleanUrl(capture.url);
+
+  // Avoid re-showing the same prompt repeatedly if the request refires
+  const now = Date.now();
+  if (url === lastShownUrl && now - lastShownAt < 4000) return;
+  lastShownUrl = url;
+  lastShownAt = now;
+
+  const existingList = await chrome.storage.local.get(["followedSections"]);
+  const sections = existingList.followedSections || {};
+  const alreadyFollowing = !!sections[url];
+
+  removePrompt();
+
+  const box = document.createElement("div");
+  box.id = PROMPT_ID;
+  box.style.cssText = `
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 999999;
+    background: white;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+    padding: 14px;
+    width: 280px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    color: #1a1a1a;
+  `;
+
+  if (alreadyFollowing) {
+    box.innerHTML = `
+      <div style="font-weight:600; margin-bottom:6px;">✓ Already following</div>
+      <div style="color:#555; margin-bottom:10px;">${sections[url].label}</div>
+      <button id="cn-dismiss" style="width:100%; padding:6px 0; border:none; border-radius:4px; background:#eee; cursor:pointer;">Close</button>
+    `;
+    document.body.appendChild(box);
+    document.getElementById("cn-dismiss").addEventListener("click", removePrompt);
+    return;
+  }
+
+  const guessedLabel = guessLabel();
+  const statusLine = capture.unreserved ? `Unreserved seats: ${capture.unreserved}` : "";
+
+  box.innerHTML = `
+    <div style="font-weight:600; margin-bottom:6px;">Track seat availability?</div>
+    <input id="cn-label-input" type="text" value="${guessedLabel.replace(/"/g, "&quot;")}"
+      style="width:100%; box-sizing:border-box; padding:6px 8px; margin-bottom:6px; border:1px solid #ccc; border-radius:4px; font-size:12px;" />
+    <div style="color:#555; margin-bottom:10px; font-size:12px;">${statusLine}</div>
+    <div style="display:flex; gap:8px;">
+      <button id="cn-follow" style="flex:1; padding:7px 0; border:none; border-radius:4px; background:#2563eb; color:white; cursor:pointer;">Follow</button>
+      <button id="cn-dismiss" style="flex:1; padding:7px 0; border:none; border-radius:4px; background:#eee; cursor:pointer;">Dismiss</button>
+    </div>
+  `;
+
+  document.body.appendChild(box);
+
+  document.getElementById("cn-dismiss").addEventListener("click", removePrompt);
+  document.getElementById("cn-follow").addEventListener("click", async () => {
+    const label = document.getElementById("cn-label-input").value.trim() || guessedLabel;
+    await chrome.runtime.sendMessage({
+      type: "ADD_FOLLOWED_SECTION",
+      url,
+      label,
+      unreserved: capture.unreserved,
+      reserved: capture.reserved,
+      capacity: capture.capacity
+    });
+    box.innerHTML = `<div style="font-weight:600;">✓ Now following ${label}</div>`;
+    setTimeout(removePrompt, 2000);
+  });
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window) return;
+  const data = event.data;
+  if (!data || data.source !== "course-notifier-hook") return;
+  if (data.type === "SECTION_DETAIL_CAPTURED") {
+    showFollowPrompt(data);
+  }
+});

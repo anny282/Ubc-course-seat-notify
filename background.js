@@ -1,39 +1,52 @@
 // background.js
+// Polls every followed section on a schedule by fetching its Workday detail
+// endpoint directly (using existing browser session cookies) and reading
+// wd:Unreserved_Seats_Available from the JSON response.
 
 const ALARM_NAME = "seatCheck";
-const TAB_TIMEOUT_MS = 25000;
 
-let pendingTabId = null;
-let pendingTimeout = null;
-
-const DEFAULTS = {
+const SETTINGS_DEFAULTS = {
   enabled: false,
-  courseUrl: "",
   checkIntervalMinutes: 10,
   emailjsServiceId: "",
   emailjsTemplateId: "",
   emailjsPublicKey: "",
   notifyEmail: "",
-  lastCheckedAt: null,
-  lastStatusText: null,
-  lastSeatOpen: null,
-  alreadyNotifiedForThisOpening: false,
   lastLoginReminderAt: null
 };
 
-async function getSettings() {
-  const stored = await chrome.storage.local.get(Object.keys(DEFAULTS));
-  return { ...DEFAULTS, ...stored };
+async function getGlobalSettings() {
+  const stored = await chrome.storage.local.get(Object.keys(SETTINGS_DEFAULTS));
+  return { ...SETTINGS_DEFAULTS, ...stored };
 }
 
-async function saveSettings(partial) {
+async function saveGlobalSettings(partial) {
   await chrome.storage.local.set(partial);
 }
 
+async function getFollowedSections() {
+  const stored = await chrome.storage.local.get(["followedSections"]);
+  return stored.followedSections || {};
+}
+
+async function saveFollowedSections(sections) {
+  await chrome.storage.local.set({ followedSections: sections });
+}
+
+function cleanUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return u.origin + u.pathname;
+  } catch (e) {
+    return rawUrl;
+  }
+}
+
 async function scheduleAlarm() {
-  const settings = await getSettings();
+  const settings = await getGlobalSettings();
+  const sections = await getFollowedSections();
   await chrome.alarms.clear(ALARM_NAME);
-  if (settings.enabled && settings.courseUrl) {
+  if (settings.enabled && Object.keys(sections).length > 0) {
     chrome.alarms.create(ALARM_NAME, {
       periodInMinutes: Math.max(1, Number(settings.checkIntervalMinutes) || 10),
       delayInMinutes: 0.1
@@ -41,150 +54,205 @@ async function scheduleAlarm() {
   }
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  scheduleAlarm();
-});
+chrome.runtime.onInstalled.addListener(() => scheduleAlarm());
+chrome.runtime.onStartup.addListener(() => scheduleAlarm());
 
-chrome.runtime.onStartup.addListener(() => {
-  scheduleAlarm();
-});
-
-// Popup calls this after saving settings so the alarm picks up new interval/enabled state
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "RESCHEDULE") {
     scheduleAlarm().then(() => sendResponse({ ok: true }));
     return true;
   }
   if (message.type === "RUN_CHECK_NOW") {
-    runCheck().then(() => sendResponse({ ok: true }));
+    runCheck().then((result) => sendResponse(result));
     return true;
   }
-  if (message.type === "SEAT_STATUS_RESULT") {
-    handleStatusResult(message, sender);
+  if (message.type === "ADD_FOLLOWED_SECTION") {
+    addFollowedSection(message).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (message.type === "REMOVE_FOLLOWED_SECTION") {
+    removeFollowedSection(message.url).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (message.type === "GET_FOLLOWED_SECTIONS") {
+    getFollowedSections().then((sections) => sendResponse({ sections }));
+    return true;
   }
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === ALARM_NAME) {
-    runCheck();
-  }
+  if (alarm.name === ALARM_NAME) runCheck();
 });
 
-async function runCheck() {
-  const settings = await getSettings();
-  if (!settings.enabled || !settings.courseUrl) return;
-
-  // Close any stale pending tab from a previous run that never resolved
-  if (pendingTabId !== null) {
-    try {
-      await chrome.tabs.remove(pendingTabId);
-    } catch (e) {
-      /* tab may already be gone */
-    }
-    pendingTabId = null;
-  }
-  if (pendingTimeout) {
-    clearTimeout(pendingTimeout);
-    pendingTimeout = null;
-  }
-
-  const tab = await chrome.tabs.create({ url: settings.courseUrl, active: false });
-  pendingTabId = tab.id;
-
-  pendingTimeout = setTimeout(async () => {
-    if (pendingTabId !== null) {
-      try {
-        await chrome.tabs.remove(pendingTabId);
-      } catch (e) {}
-      pendingTabId = null;
-      await saveSettings({
-        lastCheckedAt: new Date().toISOString(),
-        lastStatusText: "(no response - not logged in, or page timed out)"
-      });
-    }
-  }, TAB_TIMEOUT_MS);
+async function addFollowedSection(message) {
+  const url = cleanUrl(message.url);
+  const sections = await getFollowedSections();
+  const statusText = message.unreserved ? `Unreserved Seats Available: ${message.unreserved}` : null;
+  sections[url] = {
+    url,
+    label: message.label || "Unnamed section",
+    lastStatusText: statusText,
+    lastCheckedAt: statusText ? new Date().toISOString() : null,
+    lastSeatOpen: parseXofY(message.unreserved) ? parseXofY(message.unreserved).available > 0 : null,
+    alreadyNotifiedForThisOpening: false,
+    addedAt: new Date().toISOString()
+  };
+  await saveFollowedSections(sections);
+  await scheduleAlarm();
 }
 
-async function handleStatusResult(message, sender) {
-  if (!sender.tab || sender.tab.id !== pendingTabId) return;
+async function removeFollowedSection(rawUrl) {
+  const url = cleanUrl(rawUrl);
+  const sections = await getFollowedSections();
+  delete sections[url];
+  await saveFollowedSections(sections);
+  await scheduleAlarm();
+}
 
-  if (pendingTimeout) {
-    clearTimeout(pendingTimeout);
-    pendingTimeout = null;
-  }
-
-  const tabIdToClose = pendingTabId;
-  pendingTabId = null;
-
-  const text = message.text;
-  const settings = await getSettings();
-
-  if (!text) {
-    await saveSettings({
-      lastCheckedAt: new Date().toISOString(),
-      lastStatusText: message.loggedOut
-        ? "(logged out - Workday session expired)"
-        : "(couldn't read status - page may have changed)"
-    });
-    if (message.loggedOut) {
-      await maybeSendLoginReminder(settings);
+function findByPropertyName(obj, propName) {
+  if (!obj || typeof obj !== "object") return null;
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      const found = findByPropertyName(item, propName);
+      if (found) return found;
     }
-    try { await chrome.tabs.remove(tabIdToClose); } catch (e) {}
-    return;
+    return null;
+  }
+  if (obj.propertyName === propName) return obj;
+  for (const key in obj) {
+    const found = findByPropertyName(obj[key], propName);
+    if (found) return found;
+  }
+  return null;
+}
+
+function parseXofY(value) {
+  const match = /(\d+)\s*of\s*(\d+)/i.exec(value || "");
+  if (!match) return null;
+  return { available: parseInt(match[1], 10), total: parseInt(match[2], 10) };
+}
+
+async function runCheck() {
+  const settings = await getGlobalSettings();
+  if (!settings.enabled) return { ok: false, reason: "disabled" };
+
+  const sections = await getFollowedSections();
+  const urls = Object.keys(sections);
+  if (urls.length === 0) return { ok: false, reason: "no-sections" };
+
+  for (const url of urls) {
+    const result = await checkOneSection(sections[url], settings);
+    sections[url] = result.updatedSection;
+    await saveFollowedSections(sections);
+
+    if (result.loggedOut) {
+      await maybeSendLoginReminder(settings);
+      break; // session is invalid for every section - no point checking the rest
+    }
   }
 
-  const seatOpen = parseSeatOpen(text);
+  return { ok: true };
+}
 
-  await saveSettings({
-    lastCheckedAt: new Date().toISOString(),
-    lastStatusText: text
-  });
+async function checkOneSection(section, settings) {
+  let resp;
+  try {
+    resp = await fetch(section.url, { credentials: "include", headers: { Accept: "application/json" } });
+  } catch (e) {
+    return {
+      loggedOut: false,
+      updatedSection: {
+        ...section,
+        lastCheckedAt: new Date().toISOString(),
+        lastStatusText: `(network error: ${e.message})`
+      }
+    };
+  }
 
+  const contentType = resp.headers.get("content-type") || "";
+
+  if (!resp.ok) {
+    return {
+      loggedOut: false,
+      updatedSection: {
+        ...section,
+        lastCheckedAt: new Date().toISOString(),
+        lastStatusText: `(request failed: HTTP ${resp.status})`
+      }
+    };
+  }
+
+  if (!contentType.includes("json")) {
+    return {
+      loggedOut: true,
+      updatedSection: {
+        ...section,
+        lastCheckedAt: new Date().toISOString(),
+        lastStatusText: "(logged out - Workday session expired)"
+      }
+    };
+  }
+
+  let data;
+  try {
+    data = await resp.json();
+  } catch (e) {
+    return {
+      loggedOut: false,
+      updatedSection: {
+        ...section,
+        lastCheckedAt: new Date().toISOString(),
+        lastStatusText: "(couldn't parse JSON response)"
+      }
+    };
+  }
+
+  const unreservedField = findByPropertyName(data, "wd:Unreserved_Seats_Available");
+  if (!unreservedField) {
+    return {
+      loggedOut: false,
+      updatedSection: {
+        ...section,
+        lastCheckedAt: new Date().toISOString(),
+        lastStatusText: "(couldn't find seat field - response structure may have changed)"
+      }
+    };
+  }
+
+  const parsed = parseXofY(unreservedField.value);
+  const seatOpen = parsed ? parsed.available > 0 : null;
+  const statusText = `Unreserved Seats Available: ${unreservedField.value}`;
+
+  let alreadyNotified = section.alreadyNotifiedForThisOpening;
   if (seatOpen === true) {
-    if (!settings.alreadyNotifiedForThisOpening) {
-      await notifyUser(text, settings);
-      await saveSettings({ alreadyNotifiedForThisOpening: true, lastSeatOpen: true });
-    } else {
-      await saveSettings({ lastSeatOpen: true });
+    if (!alreadyNotified) {
+      await notifyUser(section.label, statusText, settings);
+      alreadyNotified = true;
     }
   } else {
-    // Section is closed/full again - re-arm so the next opening notifies again
-    await saveSettings({ alreadyNotifiedForThisOpening: false, lastSeatOpen: false });
+    alreadyNotified = false; // re-arm for next opening
   }
 
-  try { await chrome.tabs.remove(tabIdToClose); } catch (e) {}
-}
-
-function parseSeatOpen(text) {
-  const capacityMatch = text.match(/Enrolled\/Capacity:\s*(\d+)\s*\/\s*(\d+)/i);
-  let numericOpen = null;
-  if (capacityMatch) {
-    const enrolled = parseInt(capacityMatch[1], 10);
-    const capacity = parseInt(capacityMatch[2], 10);
-    numericOpen = enrolled < capacity;
-  }
-
-  const saysClosed = /\bClosed\b/i.test(text);
-  const saysOpen = /\bOpen\b/i.test(text);
-
-  if (numericOpen !== null) return numericOpen;
-  if (saysOpen) return true;
-  if (saysClosed) return false;
-  return null; // unknown - don't notify
+  return {
+    loggedOut: false,
+    updatedSection: {
+      ...section,
+      lastCheckedAt: new Date().toISOString(),
+      lastStatusText: statusText,
+      lastSeatOpen: seatOpen,
+      alreadyNotifiedForThisOpening: alreadyNotified
+    }
+  };
 }
 
 async function maybeSendLoginReminder(settings) {
-  const REMINDER_COOLDOWN_MS = 60 * 60 * 1000; // once per hour
-  const last = settings.lastLoginReminderAt ? new Date(settings.lastLoginReminderAt).getTime() : 0;
-  if (Date.now() - last < REMINDER_COOLDOWN_MS) return;
-
-  await saveSettings({ lastLoginReminderAt: new Date().toISOString() });
+  if (!settings.enabled) return;
 
   chrome.notifications.create({
     type: "basic",
     iconUrl: "icon128.png",
-    title: "Workday logged you out",
-    message: "Log back in so seat checks can keep running.",
+    title: "Workday logged you out - checks paused",
+    message: "The extension has been turned off. Log back in, then re-enable it in the popup.",
     priority: 1
   });
 
@@ -199,33 +267,31 @@ async function maybeSendLoginReminder(settings) {
           user_id: settings.emailjsPublicKey,
           template_params: {
             to_email: settings.notifyEmail,
-            status_text: "Workday session expired - please log back in so seat checks can resume.",
-            course_url: settings.courseUrl,
+            status_text: "Workday session expired - checks have been PAUSED. Log back in and re-enable the extension in the popup to resume.",
+            course_url: "",
             checked_at: new Date().toLocaleString()
           }
         })
       });
-      if (!resp.ok) {
-        const body = await resp.text();
-        console.error("EmailJS reminder send failed:", resp.status, body);
-      }
+      if (!resp.ok) console.error("EmailJS reminder send failed:", resp.status, await resp.text());
     } catch (e) {
       console.error("EmailJS reminder request error:", e);
     }
   }
+
+  await saveGlobalSettings({ enabled: false, lastLoginReminderAt: new Date().toISOString() });
+  await scheduleAlarm();
 }
 
-async function notifyUser(statusText, settings) {
-  // Local desktop notification (always fires, no setup needed)
+async function notifyUser(label, statusText, settings) {
   chrome.notifications.create({
     type: "basic",
     iconUrl: "icon128.png",
-    title: "Seat open!",
+    title: `Seat open: ${label}`,
     message: statusText,
     priority: 2
   });
 
-  // Email via EmailJS, if configured
   if (settings.emailjsServiceId && settings.emailjsTemplateId && settings.emailjsPublicKey && settings.notifyEmail) {
     try {
       const resp = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
@@ -237,16 +303,13 @@ async function notifyUser(statusText, settings) {
           user_id: settings.emailjsPublicKey,
           template_params: {
             to_email: settings.notifyEmail,
-            status_text: statusText,
-            course_url: settings.courseUrl,
+            status_text: `${label}: ${statusText}`,
+            course_url: "",
             checked_at: new Date().toLocaleString()
           }
         })
       });
-      if (!resp.ok) {
-        const body = await resp.text();
-        console.error("EmailJS send failed:", resp.status, body);
-      }
+      if (!resp.ok) console.error("EmailJS send failed:", resp.status, await resp.text());
     } catch (e) {
       console.error("EmailJS request error:", e);
     }
