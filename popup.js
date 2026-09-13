@@ -26,7 +26,6 @@ async function persistSettings() {
   await chrome.runtime.sendMessage({ type: "RESCHEDULE" });
 }
 
-
 async function checkNow() {
   getEl("checkNow").textContent = "Checking...";
   await chrome.runtime.sendMessage({ type: "RUN_CHECK_NOW" });
@@ -56,6 +55,7 @@ function openEmailForm(config) {
   getEl("notifyEmail").value = config ? config.notifyEmail : "";
   getEl("emailjsServiceId").value = config ? config.emailjsServiceId : "";
   getEl("emailjsTemplateId").value = config ? config.emailjsTemplateId : "";
+  getEl("emailjsLoginTemplateId").value = config ? config.emailjsLoginTemplateId || "" : "";
   getEl("emailjsPublicKey").value = config ? config.emailjsPublicKey : "";
   getEl("emailForm").classList.remove("hidden");
   getEl("notifyEmail").focus();
@@ -67,6 +67,7 @@ function closeEmailForm() {
   getEl("notifyEmail").value = "";
   getEl("emailjsServiceId").value = "";
   getEl("emailjsTemplateId").value = "";
+  getEl("emailjsLoginTemplateId").value = "";
   getEl("emailjsPublicKey").value = "";
 }
 
@@ -80,6 +81,7 @@ async function saveEmail() {
     notifyEmail,
     emailjsServiceId: getEl("emailjsServiceId").value.trim(),
     emailjsTemplateId: getEl("emailjsTemplateId").value.trim(),
+    emailjsLoginTemplateId: getEl("emailjsLoginTemplateId").value.trim(),
     emailjsPublicKey: getEl("emailjsPublicKey").value.trim()
   };
 
@@ -162,11 +164,16 @@ async function renderSections() {
       const checked = s.lastCheckedAt ? new Date(s.lastCheckedAt).toLocaleString() : "never";
       const status = s.lastStatusText || "-";
       const openClass = s.lastSeatOpen === true ? "seat-open" : "";
+      const reservedChecked = s.includeReserved ? "checked" : "";
       return `
         <div class="section-card ${openClass}" data-url="${escapeHtml(s.url)}">
           <div class="section-label">${escapeHtml(s.label)}</div>
           <div class="section-status">${escapeHtml(status)}</div>
           <div class="section-meta">Checked: ${escapeHtml(checked)}</div>
+          <label class="reserved-toggle">
+            <input type="checkbox" class="reserved-checkbox" data-url="${escapeHtml(s.url)}" ${reservedChecked} />
+            Also track reserved seats
+          </label>
           <button class="unfollow-btn" data-url="${escapeHtml(s.url)}">Unfollow</button>
         </div>
       `;
@@ -177,6 +184,16 @@ async function renderSections() {
     btn.addEventListener("click", async () => {
       await chrome.runtime.sendMessage({ type: "REMOVE_FOLLOWED_SECTION", url: btn.dataset.url });
       await renderSections();
+    });
+  });
+
+  container.querySelectorAll(".reserved-checkbox").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      await chrome.runtime.sendMessage({
+        type: "SET_INCLUDE_RESERVED",
+        url: cb.dataset.url,
+        includeReserved: cb.checked
+      });
     });
   });
 }

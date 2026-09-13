@@ -291,3 +291,12 @@ button {
   color: #555;
   cursor: pointer;
 }
+
+.reserved-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #555;
+  margin-top: 6px;
+}

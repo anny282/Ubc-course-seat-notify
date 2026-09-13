@@ -1,7 +1,10 @@
 // background.js
 // Polls every followed section on a schedule by fetching its Workday detail
 // endpoint directly (using existing browser session cookies) and reading
-// wd:Unreserved_Seats_Available from the JSON response.
+// wd:Unreserved_Seats_Available (and optionally wd:Reserved_Seats_Available)
+// from the JSON response. Supports multiple email recipients, each with its
+// own EmailJS service/template/key, and an optional separate template for
+// login-timeout alerts vs seat-open alerts.
 
 const ALARM_NAME = "seatCheck";
 
@@ -59,7 +62,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message.type === "RUN_CHECK_NOW") {
-    runCheck().then((result) => sendResponse(result));
+    runCheck({ force: true }).then((result) => sendResponse(result));
     return true;
   }
   if (message.type === "ADD_FOLLOWED_SECTION") {
@@ -68,6 +71,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.type === "REMOVE_FOLLOWED_SECTION") {
     removeFollowedSection(message.url).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (message.type === "SET_INCLUDE_RESERVED") {
+    setIncludeReserved(message.url, message.includeReserved).then(() => sendResponse({ ok: true }));
     return true;
   }
   if (message.type === "GET_FOLLOWED_SECTIONS") {
@@ -87,10 +94,12 @@ async function addFollowedSection(message) {
   sections[url] = {
     url,
     label: message.label || "Unnamed section",
+    includeReserved: !!message.includeReserved,
     lastStatusText: statusText,
     lastCheckedAt: statusText ? new Date().toISOString() : null,
     lastSeatOpen: parseXofY(message.unreserved) ? parseXofY(message.unreserved).available > 0 : null,
-    alreadyNotifiedForThisOpening: false,
+    alreadyNotifiedUnreserved: false,
+    alreadyNotifiedReserved: false,
     addedAt: new Date().toISOString()
   };
   await saveFollowedSections(sections);
@@ -103,6 +112,17 @@ async function removeFollowedSection(rawUrl) {
   delete sections[url];
   await saveFollowedSections(sections);
   await scheduleAlarm();
+}
+
+async function setIncludeReserved(rawUrl, includeReserved) {
+  const url = cleanUrl(rawUrl);
+  const sections = await getFollowedSections();
+  if (!sections[url]) return;
+  sections[url].includeReserved = !!includeReserved;
+  // Re-arm so a newly-enabled reserved check doesn't get silently suppressed
+  // by a notified flag left over from before this was turned on.
+  sections[url].alreadyNotifiedReserved = false;
+  await saveFollowedSections(sections);
 }
 
 function findByPropertyName(obj, propName) {
@@ -128,7 +148,7 @@ function parseXofY(value) {
   return { available: parseInt(match[1], 10), total: parseInt(match[2], 10) };
 }
 
-async function runCheck() {
+async function runCheck({ force = false } = {}) {
   const settings = await getGlobalSettings();
   if (!settings.enabled) return { ok: false, reason: "disabled" };
 
@@ -137,7 +157,7 @@ async function runCheck() {
   if (urls.length === 0) return { ok: false, reason: "no-sections" };
 
   for (const url of urls) {
-    const result = await checkOneSection(sections[url], settings);
+    const result = await checkOneSection(sections[url], settings, { force });
     sections[url] = result.updatedSection;
     await saveFollowedSections(sections);
 
@@ -150,7 +170,7 @@ async function runCheck() {
   return { ok: true };
 }
 
-async function checkOneSection(section, settings) {
+async function checkOneSection(section, settings, { force = false } = {}) {
   let resp;
   try {
     resp = await fetch(section.url, { credentials: "include", headers: { Accept: "application/json" } });
@@ -215,18 +235,46 @@ async function checkOneSection(section, settings) {
     };
   }
 
-  const parsed = parseXofY(unreservedField.value);
-  const seatOpen = parsed ? parsed.available > 0 : null;
-  const statusText = `Unreserved Seats Available: ${unreservedField.value}`;
+  const unreservedParsed = parseXofY(unreservedField.value);
+  const unreservedOpen = unreservedParsed ? unreservedParsed.available > 0 : null;
 
-  let alreadyNotified = section.alreadyNotifiedForThisOpening;
-  if (seatOpen === true) {
-    if (!alreadyNotified) {
-      await notifyUser(section.label, statusText, settings);
-      alreadyNotified = true;
+  let reservedField = null;
+  let reservedOpen = null;
+  if (section.includeReserved) {
+    reservedField = findByPropertyName(data, "wd:Reserved_Seats_Available");
+    const reservedParsed = reservedField ? parseXofY(reservedField.value) : null;
+    reservedOpen = reservedParsed ? reservedParsed.available > 0 : null;
+  }
+
+  const statusParts = [`Unreserved Seats Available: ${unreservedField.value}`];
+  if (section.includeReserved) {
+    statusParts.push(
+      reservedField ? `Reserved Seats Available: ${reservedField.value}` : "Reserved Seats Available: (field not found)"
+    );
+  }
+  const statusText = statusParts.join(" | ");
+
+  let alreadyNotifiedUnreserved = section.alreadyNotifiedUnreserved;
+  let alreadyNotifiedReserved = section.alreadyNotifiedReserved;
+
+  if (unreservedOpen === true) {
+    if (!alreadyNotifiedUnreserved || force) {
+      await notifyUser(section.label, `Unreserved seat open - ${unreservedField.value}`, settings);
+      alreadyNotifiedUnreserved = true;
     }
   } else {
-    alreadyNotified = false; // re-arm for next opening
+    alreadyNotifiedUnreserved = false; // re-arm for next opening
+  }
+
+  if (section.includeReserved) {
+    if (reservedOpen === true) {
+      if (!alreadyNotifiedReserved || force) {
+        await notifyUser(section.label, `Reserved seat open - ${reservedField.value}`, settings);
+        alreadyNotifiedReserved = true;
+      }
+    } else {
+      alreadyNotifiedReserved = false;
+    }
   }
 
   return {
@@ -235,21 +283,27 @@ async function checkOneSection(section, settings) {
       ...section,
       lastCheckedAt: new Date().toISOString(),
       lastStatusText: statusText,
-      lastSeatOpen: seatOpen,
-      alreadyNotifiedForThisOpening: alreadyNotified
+      lastSeatOpen: unreservedOpen || reservedOpen === true,
+      alreadyNotifiedUnreserved,
+      alreadyNotifiedReserved
     }
   };
 }
 
-async function sendEmailViaConfig(config, templateParams) {
-  if (!config.emailjsServiceId || !config.emailjsTemplateId || !config.emailjsPublicKey || !config.notifyEmail) return;
+// config.emailjsLoginTemplateId is optional per recipient - falls back to
+// their main emailjsTemplateId if not set, so timeout alerts can look
+// different from seat-open alerts even when different people use different
+// templates/accounts.
+async function sendEmailViaConfig(config, templateParams, { isLoginReminder = false } = {}) {
+  const templateId = isLoginReminder ? config.emailjsLoginTemplateId || config.emailjsTemplateId : config.emailjsTemplateId;
+  if (!config.emailjsServiceId || !templateId || !config.emailjsPublicKey || !config.notifyEmail) return;
   try {
     const resp = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         service_id: config.emailjsServiceId,
-        template_id: config.emailjsTemplateId,
+        template_id: templateId,
         user_id: config.emailjsPublicKey,
         template_params: { ...templateParams, to_email: config.notifyEmail }
       })
@@ -272,12 +326,14 @@ async function maybeSendLoginReminder(settings) {
   });
 
   const templateParams = {
+    notification_type: "LOGIN_TIMEOUT",
+    course_label: "",
     status_text: "Workday session expired - checks have been PAUSED. Log back in and re-enable the extension in the popup to resume.",
     course_url: "",
     checked_at: new Date().toLocaleString()
   };
   for (const config of settings.emailConfigs) {
-    await sendEmailViaConfig(config, templateParams);
+    await sendEmailViaConfig(config, templateParams, { isLoginReminder: true });
   }
 
   await saveGlobalSettings({ enabled: false, lastLoginReminderAt: new Date().toISOString() });
@@ -294,11 +350,13 @@ async function notifyUser(label, statusText, settings) {
   });
 
   const templateParams = {
+    notification_type: "SEAT_OPEN",
+    course_label: label,
     status_text: `${label}: ${statusText}`,
     course_url: "",
     checked_at: new Date().toLocaleString()
   };
   for (const config of settings.emailConfigs) {
-    await sendEmailViaConfig(config, templateParams);
+    await sendEmailViaConfig(config, templateParams, { isLoginReminder: false });
   }
 }

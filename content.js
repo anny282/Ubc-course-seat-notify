@@ -35,6 +35,11 @@ function removePrompt() {
 }
 
 async function showFollowPrompt(capture) {
+  if (!chrome.runtime?.id) {
+    console.warn("Course Seat Notifier: extension context is stale - refresh this tab.");
+    return;
+  }
+
   const url = cleanUrl(capture.url);
 
   // Avoid re-showing the same prompt repeatedly if the request refires
@@ -80,12 +85,17 @@ async function showFollowPrompt(capture) {
 
   const guessedLabel = guessLabel();
   const statusLine = capture.unreserved ? `Unreserved seats: ${capture.unreserved}` : "";
+  const reservedLine = capture.reserved ? `Reserved seats: ${capture.reserved}` : "";
 
   box.innerHTML = `
     <div style="font-weight:600; margin-bottom:6px;">Track seat availability?</div>
     <input id="cn-label-input" type="text" value="${guessedLabel.replace(/"/g, "&quot;")}"
       style="width:100%; box-sizing:border-box; padding:6px 8px; margin-bottom:6px; border:1px solid #ccc; border-radius:4px; font-size:12px;" />
-    <div style="color:#555; margin-bottom:10px; font-size:12px;">${statusLine}</div>
+    <div style="color:#555; margin-bottom:6px; font-size:12px;">${statusLine}${reservedLine ? "<br/>" + reservedLine : ""}</div>
+    <label style="display:flex; align-items:center; gap:6px; margin-bottom:10px; font-size:12px; color:#333;">
+      <input type="checkbox" id="cn-include-reserved" />
+      Also notify if a reserved seat opens
+    </label>
     <div style="display:flex; gap:8px;">
       <button id="cn-follow" style="flex:1; padding:7px 0; border:none; border-radius:4px; background:#2563eb; color:white; cursor:pointer;">Follow</button>
       <button id="cn-dismiss" style="flex:1; padding:7px 0; border:none; border-radius:4px; background:#eee; cursor:pointer;">Dismiss</button>
@@ -97,10 +107,12 @@ async function showFollowPrompt(capture) {
   document.getElementById("cn-dismiss").addEventListener("click", removePrompt);
   document.getElementById("cn-follow").addEventListener("click", async () => {
     const label = document.getElementById("cn-label-input").value.trim() || guessedLabel;
+    const includeReserved = document.getElementById("cn-include-reserved").checked;
     await chrome.runtime.sendMessage({
       type: "ADD_FOLLOWED_SECTION",
       url,
       label,
+      includeReserved,
       unreserved: capture.unreserved,
       reserved: capture.reserved,
       capacity: capture.capacity
