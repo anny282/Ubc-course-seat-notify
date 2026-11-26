@@ -1,0 +1,9 @@
+# Personal data - never commit
+.env
+server/.env
+server/data/
+*.log
+
+# Dependencies / system files
+node_modules/
+.DS_Store

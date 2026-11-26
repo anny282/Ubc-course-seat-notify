@@ -30,6 +30,27 @@ async function getFollowedSections() {
 
 async function saveFollowedSections(sections) {
   await chrome.storage.local.set({ followedSections: sections });
+  syncSectionsToBackend(sections);
+}
+
+// Optional Node backend (see server/README.md). Sends the followed list so
+// the backend can poll on its own. Silently does nothing if it isn't running.
+const BACKEND_URL = "http://127.0.0.1:3737";
+
+async function syncSectionsToBackend(sections) {
+  const slim = {};
+  for (const [url, s] of Object.entries(sections || {})) {
+    slim[url] = { label: s.label, includeReserved: !!s.includeReserved };
+  }
+  try {
+    await fetch(`${BACKEND_URL}/sections`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sections: slim })
+    });
+  } catch (e) {
+    // backend not running - that's fine
+  }
 }
 
 function cleanUrl(rawUrl) {
@@ -53,8 +74,14 @@ async function scheduleAlarm() {
   }
 }
 
-chrome.runtime.onInstalled.addListener(() => scheduleAlarm());
-chrome.runtime.onStartup.addListener(() => scheduleAlarm());
+chrome.runtime.onInstalled.addListener(() => {
+  scheduleAlarm();
+  getFollowedSections().then(syncSectionsToBackend);
+});
+chrome.runtime.onStartup.addListener(() => {
+  scheduleAlarm();
+  getFollowedSections().then(syncSectionsToBackend);
+});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "RESCHEDULE") {
@@ -75,6 +102,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.type === "SET_INCLUDE_RESERVED") {
     setIncludeReserved(message.url, message.includeReserved).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (message.type === "SYNC_BACKEND") {
+    getFollowedSections()
+      .then(syncSectionsToBackend)
+      .then(() => sendResponse({ ok: true }));
     return true;
   }
   if (message.type === "GET_FOLLOWED_SECTIONS") {

@@ -1,0 +1,21 @@
+{
+  "name": "course-notifier-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Node backend for the UBC Course Seat Notifier: polls Workday on its own and logs back in automatically when the session expires.",
+  "type": "module",
+  "engines": {
+    "node": ">=21"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "login": "node login.js",
+    "logout": "node logout.js",
+    "test-email": "node test-email.js",
+    "setup": "npx playwright install chromium"
+  },
+  "dependencies": {
+    "nodemailer": "^10.6.0",
+    "playwright": "^1.49.1"
+  }
+}

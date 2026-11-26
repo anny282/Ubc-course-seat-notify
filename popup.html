@@ -8,7 +8,18 @@
 <body>
   <h1>Course Seat Notifier</h1>
 
-  <div class="top-controls">
+  <div id="serverStatus" class="server-status checking">
+    <div class="server-status-line"><span class="dot"></span><span id="serverStatusText">Looking for server...</span></div>
+    <div id="serverStatusDetail" class="server-status-detail"></div>
+    <div id="serverInterval" class="server-interval hidden-by-server">
+      <span>Check every</span>
+      <input type="number" id="serverIntervalMinutes" min="2" max="1440" />
+      <span>min</span>
+      <span id="serverIntervalSaved" class="server-interval-saved"></span>
+    </div>
+  </div>
+
+  <div id="extensionControls" class="top-controls">
     <label class="toggle-label">
       <input type="checkbox" id="enabled" />
       <span class="toggle-text">Active</span>
@@ -34,8 +45,9 @@
     </div>
   </div>
 
+  <div id="emailSection">
   <div class="section-header">
-    <h2>Email notifications</h2>
+    <h2>Email notifications (EmailJS)</h2>
     <button id="addEmailBtn" class="add-btn">+ Add email</button>
   </div>
 
@@ -68,6 +80,7 @@
   </div>
 
   <div id="emailList" class="email-list"></div>
+  </div>
 
   <script src="popup.js"></script>
 </body>

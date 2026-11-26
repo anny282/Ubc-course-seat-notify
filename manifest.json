@@ -6,7 +6,8 @@
   "permissions": ["alarms", "storage", "notifications"],
   "host_permissions": [
     "https://wd10.myworkday.com/*",
-    "https://api.emailjs.com/*"
+    "https://api.emailjs.com/*",
+    "http://127.0.0.1:3737/*"
   ],
   "background": {
     "service_worker": "background.js"

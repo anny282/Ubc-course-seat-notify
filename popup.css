@@ -41,6 +41,102 @@ input[type="checkbox"] {
   margin-right: 6px;
 }
 
+/* ── Server status ── */
+
+.server-status {
+  border: 1px solid #e2e6f0;
+  background: #f4f6fb;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.server-status-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.server-status .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #9ca3af;
+  flex: none;
+}
+
+.server-status-detail {
+  font-size: 11px;
+  color: #555;
+  margin-top: 4px;
+  line-height: 1.45;
+}
+
+.server-status-detail:empty {
+  display: none;
+}
+
+.server-status-detail code {
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 10.5px;
+}
+
+.server-status.connected {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+.server-status.connected .dot {
+  background: #16a34a;
+}
+
+.server-status.warning {
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+.server-status.warning .dot {
+  background: #d97706;
+}
+
+.server-status.offline .dot {
+  background: #9ca3af;
+}
+
+.server-interval {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  font-size: 11px;
+  color: #444;
+}
+
+.server-interval input[type="number"] {
+  width: 52px;
+  margin: 0;
+  padding: 3px 4px;
+  text-align: center;
+  font-weight: 600;
+}
+
+.server-interval-saved {
+  color: #16a34a;
+  font-size: 10.5px;
+}
+
+.server-interval-saved.error {
+  color: #dc2626;
+}
+
+.hidden-by-server {
+  display: none !important;
+}
+
 /* ── Top controls row ── */
 
 .top-controls {
