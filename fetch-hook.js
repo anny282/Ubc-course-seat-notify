@@ -28,17 +28,41 @@
 
   function reportIfSectionDetail(data, url) {
     const unreserved = findByPropertyName(data, "wd:Unreserved_Seats_Available");
-    if (!unreserved) return;
     const reserved = findByPropertyName(data, "wd:Reserved_Seats_Available");
+    // Some sections (e.g. fully reserved ones) have no Unreserved field at
+    // all, only Reserved - either one marks a section detail load.
+    if (!unreserved && !reserved) return;
     const capacity = findByPropertyName(data, "wd:Section_Capacity");
+    // Raw waitlist fields, shown in the Follow prompt so it's visible what
+    // Workday calls them (their names aren't documented).
+    const waitlistFields = [];
+    (function collect(o) {
+      if (!o || typeof o !== "object") return;
+      if (Array.isArray(o)) return o.forEach(collect);
+      if (typeof o.propertyName === "string" && /wait_?list/i.test(o.propertyName) &&
+          (typeof o.value === "string" || typeof o.value === "number")) {
+        waitlistFields.push(`${o.propertyName.replace(/^wd:/, "").replace(/_/g, " ")}: ${o.value}`);
+      }
+      for (const k in o) collect(o[k]);
+    })(data);
+    // Course + section name, e.g. "NURS_V 180-212 - Stress and Strategies...".
+    // The section field is the page title; the course listing is a fallback.
+    const sectionField =
+      findByPropertyName(data, "wd:Course_Section__Singular_--IS") ||
+      findByPropertyName(data, "wd:Course_Listing__Singular_--IS");
+    const termField = findByPropertyName(data, "wd:Academic_Period__Singular_--IS");
+    const firstText = (f) => (f && Array.isArray(f.instances) && f.instances[0] ? f.instances[0].text : null);
     window.postMessage(
       {
         source: "course-notifier-hook",
         type: "SECTION_DETAIL_CAPTURED",
         url: url,
-        unreserved: unreserved.value,
+        sectionName: firstText(sectionField),
+        term: firstText(termField),
+        unreserved: unreserved ? unreserved.value : null,
         reserved: reserved ? reserved.value : null,
-        capacity: capacity ? capacity.value : null
+        capacity: capacity ? capacity.value : null,
+        waitlist: waitlistFields.length ? waitlistFields.join(", ") : null
       },
       "*"
     );

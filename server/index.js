@@ -88,10 +88,78 @@ function findByPropertyName(obj, propName) {
   return null;
 }
 
+// "NURS_V 180-212 - Stress and Strategies..." -> { courseName: "NURS_V 180-212",
+// courseTitle: "Stress and Strategies...", term }. Keep in sync with background.js.
+function readSectionInfo(data) {
+  const firstText = (f) => (f && Array.isArray(f.instances) && f.instances[0] ? f.instances[0].text : null);
+  const full = firstText(
+    findByPropertyName(data, "wd:Course_Section__Singular_--IS") ||
+      findByPropertyName(data, "wd:Course_Listing__Singular_--IS")
+  );
+  const term = firstText(findByPropertyName(data, "wd:Academic_Period__Singular_--IS"));
+  if (!full) return term ? { term } : {};
+  const m = /^(.*?\d{3}[A-Z]?(?:-\w+)?)\s+-\s+(.+)$/.exec(full.trim());
+  return m ? { courseName: m[1], courseTitle: m[2], term } : { courseName: full.trim(), term };
+}
+
+// Name used in logs and emails: the one read from Workday, else the label.
+function nameOf(section) {
+  return section.courseName || section.label;
+}
+
 function parseXofY(value) {
   const match = /(\d+)\s*of\s*(\d+)/i.exec(value || "");
   if (!match) return null;
   return { available: parseInt(match[1], 10), total: parseInt(match[2], 10) };
+}
+
+function findAllByPropertyName(obj, pattern, out = []) {
+  if (!obj || typeof obj !== "object") return out;
+  if (Array.isArray(obj)) {
+    for (const item of obj) findAllByPropertyName(item, pattern, out);
+    return out;
+  }
+  if (typeof obj.propertyName === "string" && pattern.test(obj.propertyName)) out.push(obj);
+  for (const key in obj) findAllByPropertyName(obj[key], pattern, out);
+  return out;
+}
+
+// Workday's waitlist field names aren't documented, so match loosely: either
+// an "X of Y" availability field (like the seat fields) or a capacity field
+// plus a how-many-are-on-it field. Returns null if the response has no
+// waitlist fields at all; `available` is null if they couldn't be understood
+// (the raw fields are then shown in `text` so the status line explains why).
+// Keep in sync with readWaitlist() in ../background.js.
+function readWaitlist(data) {
+  const fields = findAllByPropertyName(data, /wait_?list/i).filter(
+    (f) => typeof f.value === "string" || typeof f.value === "number"
+  );
+  if (fields.length === 0) return null;
+  const num = (f) => {
+    const m = /\d+/.exec(String(f?.value ?? ""));
+    return m ? parseInt(m[0], 10) : null;
+  };
+
+  const xofy = fields.find((f) => /avail/i.test(f.propertyName) && parseXofY(String(f.value)));
+  if (xofy) {
+    const p = parseXofY(String(xofy.value));
+    return { available: p.available, capacity: p.total, text: `${p.available} of ${p.total} spots open` };
+  }
+
+  const capField = fields.find((f) => /capacity|max|limit/i.test(f.propertyName));
+  const countField = fields.find(
+    (f) => f !== capField && /count|number|enrolled|students|total|size|on_wait/i.test(f.propertyName)
+  );
+  const capacity = num(capField);
+  const count = num(countField);
+  if (capacity !== null && count !== null) {
+    return { available: Math.max(0, capacity - count), capacity, text: `${count} of ${capacity} on waitlist` };
+  }
+  return {
+    available: null,
+    capacity,
+    text: `(unrecognised: ${fields.map((f) => `${f.propertyName.replace(/^wd:/, "")}=${f.value}`).join(", ")})`
+  };
 }
 
 // ---------- login ----------
@@ -198,37 +266,46 @@ function updateSection(url, partial) {
 async function applyResult(url, data, { force }) {
   const section = state.sections[url];
   if (!section) return;
+  const info = readSectionInfo(data);
+  const name = info.courseName || nameOf(section);
 
   const unreservedField = findByPropertyName(data, "wd:Unreserved_Seats_Available");
-  if (!unreservedField) {
-    updateSection(url, { lastStatusText: "(couldn't find seat field - response structure may have changed)" });
+  // Fully reserved sections have only the Reserved field.
+  if (!unreservedField && !findByPropertyName(data, "wd:Reserved_Seats_Available")) {
+    updateSection(url, { ...info, lastStatusText: "(couldn't find seat field - response structure may have changed)" });
     return;
   }
-  const unreservedParsed = parseXofY(unreservedField.value);
+  const unreservedParsed = unreservedField ? parseXofY(unreservedField.value) : null;
   const unreservedOpen = unreservedParsed ? unreservedParsed.available > 0 : null;
 
   let reservedField = null;
   let reservedOpen = null;
-  if (section.includeReserved) {
+  if (section.includeReserved || !unreservedField) {
     reservedField = findByPropertyName(data, "wd:Reserved_Seats_Available");
     const reservedParsed = reservedField ? parseXofY(reservedField.value) : null;
     reservedOpen = reservedParsed ? reservedParsed.available > 0 : null;
   }
 
-  const statusParts = [`Unreserved Seats Available: ${unreservedField.value}`];
-  if (section.includeReserved) {
+  const waitlist = section.includeWaitlist ? readWaitlist(data) : null;
+  const waitlistOpen = waitlist?.available == null ? null : waitlist.available > 0;
+
+  const statusParts = [`Unreserved Seats Available: ${unreservedField ? unreservedField.value : "(none - all reserved)"}`];
+  if (section.includeReserved || !unreservedField) {
     statusParts.push(
       reservedField ? `Reserved Seats Available: ${reservedField.value}` : "Reserved Seats Available: (field not found)"
     );
   }
+  if (section.includeWaitlist) {
+    statusParts.push(`Waitlist: ${waitlist ? waitlist.text : "(field not found)"}`);
+  }
   const statusText = statusParts.join(" | ");
-  console.log(`[check] ${section.label}: ${statusText}`);
+  console.log(`[check] ${name}: ${statusText}`);
 
-  let { alreadyNotifiedUnreserved, alreadyNotifiedReserved } = section;
+  let { alreadyNotifiedUnreserved, alreadyNotifiedReserved, alreadyNotifiedWaitlist } = section;
 
   if (unreservedOpen === true) {
     if (!alreadyNotifiedUnreserved || force) {
-      await sendAlert(`Seat open: ${section.label}`, `${section.label}: Unreserved seat open - ${unreservedField.value}`);
+      await sendAlert(`Seat open: ${name}`, `${name}: Unreserved seat open - ${unreservedField.value}`);
       alreadyNotifiedUnreserved = true;
     }
   } else {
@@ -238,7 +315,7 @@ async function applyResult(url, data, { force }) {
   if (section.includeReserved) {
     if (reservedOpen === true) {
       if (!alreadyNotifiedReserved || force) {
-        await sendAlert(`Seat open: ${section.label}`, `${section.label}: Reserved seat open - ${reservedField.value}`);
+        await sendAlert(`Seat open: ${name}`, `${name}: Reserved seat open - ${reservedField.value}`);
         alreadyNotifiedReserved = true;
       }
     } else {
@@ -246,11 +323,25 @@ async function applyResult(url, data, { force }) {
     }
   }
 
+  if (section.includeWaitlist) {
+    if (waitlistOpen === true) {
+      if (!alreadyNotifiedWaitlist || force) {
+        await sendAlert(`Waitlist open: ${name}`, `${name}: Waitlist has room - ${waitlist.text}`);
+        alreadyNotifiedWaitlist = true;
+      }
+    } else {
+      alreadyNotifiedWaitlist = false;
+    }
+  }
+
   updateSection(url, {
+    ...info,
     lastStatusText: statusText,
     lastSeatOpen: unreservedOpen === true || reservedOpen === true,
+    lastWaitlistOpen: waitlistOpen,
     alreadyNotifiedUnreserved,
-    alreadyNotifiedReserved
+    alreadyNotifiedReserved,
+    alreadyNotifiedWaitlist
   });
 }
 
@@ -264,12 +355,15 @@ async function replaceSections(incoming) {
     next[url] = {
       alreadyNotifiedUnreserved: false,
       alreadyNotifiedReserved: false,
+      alreadyNotifiedWaitlist: false,
       ...prev,
       url,
       label: String(s?.label || prev.label || "Unnamed section"),
       includeReserved: !!s?.includeReserved,
-      // Turning reserved tracking on re-arms it (same as the extension).
-      ...(s?.includeReserved && !prev.includeReserved ? { alreadyNotifiedReserved: false } : {})
+      includeWaitlist: !!s?.includeWaitlist,
+      // Turning reserved/waitlist tracking on re-arms it (same as the extension).
+      ...(s?.includeReserved && !prev.includeReserved ? { alreadyNotifiedReserved: false } : {}),
+      ...(s?.includeWaitlist && !prev.includeWaitlist ? { alreadyNotifiedWaitlist: false } : {})
     };
   }
   state.sections = next;

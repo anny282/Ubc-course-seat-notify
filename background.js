@@ -40,7 +40,7 @@ const BACKEND_URL = "http://127.0.0.1:3737";
 async function syncSectionsToBackend(sections) {
   const slim = {};
   for (const [url, s] of Object.entries(sections || {})) {
-    slim[url] = { label: s.label, includeReserved: !!s.includeReserved };
+    slim[url] = { label: s.label, includeReserved: !!s.includeReserved, includeWaitlist: !!s.includeWaitlist };
   }
   try {
     await fetch(`${BACKEND_URL}/sections`, {
@@ -104,6 +104,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     setIncludeReserved(message.url, message.includeReserved).then(() => sendResponse({ ok: true }));
     return true;
   }
+  if (message.type === "SET_INCLUDE_WAITLIST") {
+    setIncludeWaitlist(message.url, message.includeWaitlist).then(() => sendResponse({ ok: true }));
+    return true;
+  }
   if (message.type === "SYNC_BACKEND") {
     getFollowedSections()
       .then(syncSectionsToBackend)
@@ -123,16 +127,23 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 async function addFollowedSection(message) {
   const url = cleanUrl(message.url);
   const sections = await getFollowedSections();
-  const statusText = message.unreserved ? `Unreserved Seats Available: ${message.unreserved}` : null;
+  const statusText = message.unreserved
+    ? `Unreserved Seats Available: ${message.unreserved}`
+    : message.reserved
+      ? `Reserved Seats Available: ${message.reserved}`
+      : null;
   sections[url] = {
     url,
     label: message.label || "Unnamed section",
+    ...parseSectionName(message.sectionName, message.term),
     includeReserved: !!message.includeReserved,
+    includeWaitlist: !!message.includeWaitlist,
     lastStatusText: statusText,
     lastCheckedAt: statusText ? new Date().toISOString() : null,
     lastSeatOpen: parseXofY(message.unreserved) ? parseXofY(message.unreserved).available > 0 : null,
     alreadyNotifiedUnreserved: false,
     alreadyNotifiedReserved: false,
+    alreadyNotifiedWaitlist: false,
     addedAt: new Date().toISOString()
   };
   await saveFollowedSections(sections);
@@ -158,6 +169,15 @@ async function setIncludeReserved(rawUrl, includeReserved) {
   await saveFollowedSections(sections);
 }
 
+async function setIncludeWaitlist(rawUrl, includeWaitlist) {
+  const url = cleanUrl(rawUrl);
+  const sections = await getFollowedSections();
+  if (!sections[url]) return;
+  sections[url].includeWaitlist = !!includeWaitlist;
+  sections[url].alreadyNotifiedWaitlist = false; // re-arm, same as reserved
+  await saveFollowedSections(sections);
+}
+
 function findByPropertyName(obj, propName) {
   if (!obj || typeof obj !== "object") return null;
   if (Array.isArray(obj)) {
@@ -175,10 +195,79 @@ function findByPropertyName(obj, propName) {
   return null;
 }
 
+// "NURS_V 180-212 - Stress and Strategies..." -> { courseName: "NURS_V 180-212",
+// courseTitle: "Stress and Strategies...", term }. Keep in sync with server/index.js.
+function readSectionInfo(data) {
+  const firstText = (f) => (f && Array.isArray(f.instances) && f.instances[0] ? f.instances[0].text : null);
+  return parseSectionName(
+    firstText(
+      findByPropertyName(data, "wd:Course_Section__Singular_--IS") ||
+        findByPropertyName(data, "wd:Course_Listing__Singular_--IS")
+    ),
+    firstText(findByPropertyName(data, "wd:Academic_Period__Singular_--IS"))
+  );
+}
+
+function parseSectionName(full, term) {
+  const out = term ? { term } : {};
+  if (!full) return out;
+  const m = /^(.*?\d{3}[A-Z]?(?:-\w+)?)\s+-\s+(.+)$/.exec(full.trim());
+  return m ? { ...out, courseName: m[1], courseTitle: m[2] } : { ...out, courseName: full.trim() };
+}
+
 function parseXofY(value) {
   const match = /(\d+)\s*of\s*(\d+)/i.exec(value || "");
   if (!match) return null;
   return { available: parseInt(match[1], 10), total: parseInt(match[2], 10) };
+}
+
+function findAllByPropertyName(obj, pattern, out = []) {
+  if (!obj || typeof obj !== "object") return out;
+  if (Array.isArray(obj)) {
+    for (const item of obj) findAllByPropertyName(item, pattern, out);
+    return out;
+  }
+  if (typeof obj.propertyName === "string" && pattern.test(obj.propertyName)) out.push(obj);
+  for (const key in obj) findAllByPropertyName(obj[key], pattern, out);
+  return out;
+}
+
+// Workday's waitlist field names aren't documented, so match loosely: either
+// an "X of Y" availability field (like the seat fields) or a capacity field
+// plus a how-many-are-on-it field. Returns null if the response has no
+// waitlist fields at all; `available` is null if they couldn't be understood
+// (the raw fields are then shown in `text` so the status line explains why).
+// Keep in sync with readWaitlist() in server/index.js.
+function readWaitlist(data) {
+  const fields = findAllByPropertyName(data, /wait_?list/i).filter(
+    (f) => typeof f.value === "string" || typeof f.value === "number"
+  );
+  if (fields.length === 0) return null;
+  const num = (f) => {
+    const m = /\d+/.exec(String(f?.value ?? ""));
+    return m ? parseInt(m[0], 10) : null;
+  };
+
+  const xofy = fields.find((f) => /avail/i.test(f.propertyName) && parseXofY(String(f.value)));
+  if (xofy) {
+    const p = parseXofY(String(xofy.value));
+    return { available: p.available, capacity: p.total, text: `${p.available} of ${p.total} spots open` };
+  }
+
+  const capField = fields.find((f) => /capacity|max|limit/i.test(f.propertyName));
+  const countField = fields.find(
+    (f) => f !== capField && /count|number|enrolled|students|total|size|on_wait/i.test(f.propertyName)
+  );
+  const capacity = num(capField);
+  const count = num(countField);
+  if (capacity !== null && count !== null) {
+    return { available: Math.max(0, capacity - count), capacity, text: `${count} of ${capacity} on waitlist` };
+  }
+  return {
+    available: null,
+    capacity,
+    text: `(unrecognised: ${fields.map((f) => `${f.propertyName.replace(/^wd:/, "")}=${f.value}`).join(", ")})`
+  };
 }
 
 async function runCheck({ force = false } = {}) {
@@ -256,43 +345,54 @@ async function checkOneSection(section, settings, { force = false } = {}) {
     };
   }
 
+  const info = readSectionInfo(data);
+  const name = info.courseName || section.courseName || section.label;
   const unreservedField = findByPropertyName(data, "wd:Unreserved_Seats_Available");
-  if (!unreservedField) {
+  // Fully reserved sections have only the Reserved field.
+  if (!unreservedField && !findByPropertyName(data, "wd:Reserved_Seats_Available")) {
     return {
       loggedOut: false,
       updatedSection: {
         ...section,
+        ...info,
         lastCheckedAt: new Date().toISOString(),
         lastStatusText: "(couldn't find seat field - response structure may have changed)"
       }
     };
   }
 
-  const unreservedParsed = parseXofY(unreservedField.value);
+  const unreservedParsed = unreservedField ? parseXofY(unreservedField.value) : null;
   const unreservedOpen = unreservedParsed ? unreservedParsed.available > 0 : null;
 
   let reservedField = null;
   let reservedOpen = null;
-  if (section.includeReserved) {
+  if (section.includeReserved || !unreservedField) {
     reservedField = findByPropertyName(data, "wd:Reserved_Seats_Available");
     const reservedParsed = reservedField ? parseXofY(reservedField.value) : null;
     reservedOpen = reservedParsed ? reservedParsed.available > 0 : null;
   }
 
-  const statusParts = [`Unreserved Seats Available: ${unreservedField.value}`];
-  if (section.includeReserved) {
+  const waitlist = section.includeWaitlist ? readWaitlist(data) : null;
+  const waitlistOpen = waitlist?.available == null ? null : waitlist.available > 0;
+
+  const statusParts = [`Unreserved Seats Available: ${unreservedField ? unreservedField.value : "(none - all reserved)"}`];
+  if (section.includeReserved || !unreservedField) {
     statusParts.push(
       reservedField ? `Reserved Seats Available: ${reservedField.value}` : "Reserved Seats Available: (field not found)"
     );
+  }
+  if (section.includeWaitlist) {
+    statusParts.push(`Waitlist: ${waitlist ? waitlist.text : "(field not found)"}`);
   }
   const statusText = statusParts.join(" | ");
 
   let alreadyNotifiedUnreserved = section.alreadyNotifiedUnreserved;
   let alreadyNotifiedReserved = section.alreadyNotifiedReserved;
+  let alreadyNotifiedWaitlist = section.alreadyNotifiedWaitlist;
 
   if (unreservedOpen === true) {
     if (!alreadyNotifiedUnreserved || force) {
-      await notifyUser(section.label, `Unreserved seat open - ${unreservedField.value}`, settings);
+      await notifyUser(name, `Unreserved seat open - ${unreservedField.value}`, settings);
       alreadyNotifiedUnreserved = true;
     }
   } else {
@@ -302,7 +402,7 @@ async function checkOneSection(section, settings, { force = false } = {}) {
   if (section.includeReserved) {
     if (reservedOpen === true) {
       if (!alreadyNotifiedReserved || force) {
-        await notifyUser(section.label, `Reserved seat open - ${reservedField.value}`, settings);
+        await notifyUser(name, `Reserved seat open - ${reservedField.value}`, settings);
         alreadyNotifiedReserved = true;
       }
     } else {
@@ -310,15 +410,29 @@ async function checkOneSection(section, settings, { force = false } = {}) {
     }
   }
 
+  if (section.includeWaitlist) {
+    if (waitlistOpen === true) {
+      if (!alreadyNotifiedWaitlist || force) {
+        await notifyUser(name, `Waitlist has room - ${waitlist.text}`, settings, { title: "Waitlist open" });
+        alreadyNotifiedWaitlist = true;
+      }
+    } else {
+      alreadyNotifiedWaitlist = false;
+    }
+  }
+
   return {
     loggedOut: false,
     updatedSection: {
       ...section,
+      ...info,
       lastCheckedAt: new Date().toISOString(),
       lastStatusText: statusText,
       lastSeatOpen: unreservedOpen || reservedOpen === true,
+      lastWaitlistOpen: waitlistOpen,
       alreadyNotifiedUnreserved,
-      alreadyNotifiedReserved
+      alreadyNotifiedReserved,
+      alreadyNotifiedWaitlist
     }
   };
 }
@@ -373,11 +487,11 @@ async function maybeSendLoginReminder(settings) {
   await scheduleAlarm();
 }
 
-async function notifyUser(label, statusText, settings) {
+async function notifyUser(label, statusText, settings, { title = "Seat open" } = {}) {
   chrome.notifications.create({
     type: "basic",
     iconUrl: "icon128.png",
-    title: `Seat open: ${label}`,
+    title: `${title}: ${label}`,
     message: statusText,
     priority: 2
   });

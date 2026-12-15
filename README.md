@@ -6,7 +6,8 @@ don't have to keep refreshing Workday all day.
 You "Follow" sections in a Chrome extension while browsing Workday
 normally. A small program on your computer (the **server**) then checks
 them on a schedule and emails you when an **unreserved** seat (or, if you
-opt in per course, a **reserved** seat) opens up.
+opt in per course, a **reserved** seat or a spot on the **waitlist**) opens
+up.
 
 > Unofficial project, not affiliated with UBC or Workday. Use at your own
 > risk.
@@ -104,11 +105,13 @@ change the check interval there (minimum 2 minutes).
    the specific section you want.
 2. A box appears in the bottom-right corner with a guessed label and the
    current seat count. Tick **"Also notify if a reserved seat opens"** if
-   you're eligible for reserved seats.
+   you're eligible for reserved seats, and **"Also notify if the waitlist
+   has room"** to get an email when the section's waitlist isn't full.
 3. Edit the label if you like and click **Follow**. The extension sends the
    list to the server automatically.
 
-To stop tracking a section, click **Unfollow** in the popup.
+You can turn reserved-seat and waitlist tracking on or off later from each
+section's card in the popup. To stop tracking a section, click **Unfollow**.
 
 ## How login and Duo work (server)
 

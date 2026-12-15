@@ -282,27 +282,43 @@ async function renderSections() {
     return;
   }
 
-  entries.sort((a, b) => (a.label || "").localeCompare(b.label || ""));
+  // Course name/title/term are read from Workday on every check; the server
+  // has the freshest copy when it's running. Older entries fall back to the
+  // label typed when they were followed.
+  const nameOf = (s) => serverState?.sections?.[s.url]?.courseName || s.courseName || s.label || "";
+  entries.sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true }));
 
   container.innerHTML = entries
     .map((local) => {
       // Prefer the server's latest results when it's running.
       const remote = serverState?.sections?.[local.url];
       const s = remote
-        ? { ...local, lastStatusText: remote.lastStatusText, lastCheckedAt: remote.lastCheckedAt, lastSeatOpen: remote.lastSeatOpen }
+        ? {
+            ...local,
+            lastStatusText: remote.lastStatusText,
+            lastCheckedAt: remote.lastCheckedAt,
+            lastSeatOpen: remote.lastSeatOpen,
+            lastWaitlistOpen: remote.lastWaitlistOpen
+          }
         : local;
       const checked = s.lastCheckedAt ? new Date(s.lastCheckedAt).toLocaleString() : "never";
       const status = s.lastStatusText || "-";
-      const openClass = s.lastSeatOpen === true ? "seat-open" : "";
+      const openClass =
+        s.lastSeatOpen === true ? "seat-open" : s.includeWaitlist && s.lastWaitlistOpen === true ? "waitlist-open" : "";
       const reservedChecked = s.includeReserved ? "checked" : "";
+      const waitlistChecked = s.includeWaitlist ? "checked" : "";
       return `
         <div class="section-card ${openClass}" data-url="${escapeHtml(s.url)}">
-          <div class="section-label">${escapeHtml(s.label)}</div>
+          <div class="section-label">${escapeHtml(nameOf(s))}</div>
           <div class="section-status">${escapeHtml(status)}</div>
           <div class="section-meta">Checked: ${escapeHtml(checked)}</div>
           <label class="reserved-toggle">
             <input type="checkbox" class="reserved-checkbox" data-url="${escapeHtml(s.url)}" ${reservedChecked} />
             Also track reserved seats
+          </label>
+          <label class="reserved-toggle">
+            <input type="checkbox" class="waitlist-checkbox" data-url="${escapeHtml(s.url)}" ${waitlistChecked} />
+            Also track waitlist
           </label>
           <button class="unfollow-btn" data-url="${escapeHtml(s.url)}">Unfollow</button>
         </div>
@@ -323,6 +339,16 @@ async function renderSections() {
         type: "SET_INCLUDE_RESERVED",
         url: cb.dataset.url,
         includeReserved: cb.checked
+      });
+    });
+  });
+
+  container.querySelectorAll(".waitlist-checkbox").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      await chrome.runtime.sendMessage({
+        type: "SET_INCLUDE_WAITLIST",
+        url: cb.dataset.url,
+        includeWaitlist: cb.checked
       });
     });
   });
